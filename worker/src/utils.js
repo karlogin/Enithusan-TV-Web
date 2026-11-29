@@ -29,7 +29,8 @@ export function isPrivateIp(host) {
 export function isAllowedStreamUrl(url) {
   try {
     const parsed = new URL(url);
-    if (!parsed.pathname.startsWith('/etv/')) return false;
+    // Paths: /etv/..., /d/etv/... (mp4), /h/<token>/<exp>/n/etv/... (hls)
+    if (!/(^|\/)etv\//.test(parsed.pathname)) return false;
     if (isPrivateIp(parsed.hostname)) return false;
     if (CDN_HOSTS.includes(parsed.hostname) || parsed.hostname.endsWith('.einthusan.io')) {
       return true;
