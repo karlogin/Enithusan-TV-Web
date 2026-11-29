@@ -89,6 +89,13 @@ describe('isAllowedStreamUrl', () => {
     expect(isAllowedStreamUrl('https://cdn99.einthusan.io/etv/foo.mp4')).toBe(true);
   });
 
+  it('returns true for /d/ and /h/ prefixed etv paths', () => {
+    expect(isAllowedStreamUrl('https://cdn2.einthusan.io/d/etv/content/D4CWR.mp4?e=1')).toBe(true);
+    expect(
+      isAllowedStreamUrl('https://cdn2.einthusan.io/h/tok/1795941386/n/etv/content/D4CWR.mp4/index.m3u8'),
+    ).toBe(true);
+  });
+
   it('returns false for URL without /etv/ path', () => {
     expect(isAllowedStreamUrl('https://cdn1.einthusan.io/other/stream.m3u8')).toBe(false);
   });
