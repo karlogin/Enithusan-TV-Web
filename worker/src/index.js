@@ -10,7 +10,7 @@ import {
   isPrivateIp,
   isAllowedStreamUrl,
   sanitizeStreamUrl,
-  toFetchUrl,
+  fetchCandidates,
   decryptEJLinks,
   parseBrowseMovies,
   parseCarouselMovies,
@@ -332,7 +332,7 @@ async function proxyStream(request, ctx) {
     if (cached) return cached;
   }
 
-  const upstream = await fetch(toFetchUrl(streamUrl), {
+  const upstreamInit = {
     headers: {
       'User-Agent': USER_AGENT,
       Referer: `${BASE}/`,
@@ -340,7 +340,21 @@ async function proxyStream(request, ctx) {
       ...(range ? { Range: range } : {}),
     },
     signal: AbortSignal.timeout(25000),
-  });
+  };
+
+  // Try the original CDN host, then the sibling CDN hosts, until one answers OK.
+  let upstream;
+  let lastError;
+  for (const candidate of fetchCandidates(streamUrl)) {
+    try {
+      const res = await fetch(candidate, upstreamInit);
+      upstream = res;
+      if (res.ok) break;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  if (!upstream) throw lastError ?? new Error('Upstream fetch failed');
 
   const headers = new Headers(upstream.headers);
   Object.entries(streamCorsHeaders).forEach(([k, v]) => headers.set(k, v));
@@ -361,7 +375,7 @@ async function proxyStream(request, ctx) {
   if (isManifest) {
     const text = await upstream.text();
     if (!text.trim().startsWith('#EXTM3U')) {
-      return new Response('Stream unavailable or expired. Go back and try again.', {
+      return new Response(`Stream unavailable or expired (upstream ${upstream.status}). Go back and try again.`, {
         status: 502,
         headers: streamCorsHeaders,
       });
