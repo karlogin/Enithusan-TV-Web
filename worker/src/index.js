@@ -101,6 +101,9 @@ async function fetchHtml(url) {
   return html;
 }
 
+/** @type {any} */
+let lastLinks = null; // temporary, for /api/debug/probe
+
 /** @param {string} html @param {string} id @param {string} lang @param {string} watchUrl @param {string} cookies @param {boolean} preferUhd */
 async function resolveStreamFromPage(html, id, lang, watchUrl, cookies = '', preferUhd = true) {
   const pageIdMatch = html.match(/data-pageid="([^"]+)"/);
@@ -173,6 +176,7 @@ async function resolveStreamFromPage(html, id, lang, watchUrl, cookies = '', pre
     if (!encrypted) continue;
 
     const links = decryptEJLinks(encrypted);
+    lastLinks = links;
     const hlsUrl = sanitizeStreamUrl(links.HLSLink || '');
     const mp4Url = sanitizeStreamUrl(links.MP4Link || '');
 
@@ -410,37 +414,53 @@ async function proxyStream(request, ctx) {
  * @param {string} id @param {string} lang
  */
 async function probeStream(id, lang) {
-  const egressIp = async () => {
+  const watchUrl = `${BASE}/movie/watch/${id}/?lang=${lang}`;
+  const { html: rawHtml, cookies } = await fetchWatchPageWithRetry(watchUrl);
+  const html = decodeHtmlEntities(rawHtml);
+  const out = { cookieNames: cookies.split(';').map((c) => c.split('=')[0].trim()), runs: [] };
+  for (const preferUhd of [true, false]) {
+    const run = { preferUhd, results: [] };
     try {
-      return (await (await fetch('https://api.ipify.org')).text()).trim();
-    } catch (e) {
-      return `err:${String(e)}`;
-    }
-  };
-  const ipBefore = await egressIp();
-  const stream = await refreshMovieStream(id, lang);
-  const ipAfterMint = await egressIp();
-  const hls = stream.hlsUrl;
-  const results = [];
-  const variants = {
-    full: { 'User-Agent': USER_AGENT, Referer: `${BASE}/`, Origin: BASE },
-    noOrigin: { 'User-Agent': USER_AGENT, Referer: `${BASE}/` },
-    uaOnly: { 'User-Agent': USER_AGENT },
-    none: {},
-  };
-  for (const candidate of fetchCandidates(hls)) {
-    for (const [name, headers] of Object.entries(variants)) {
-      try {
-        const res = await fetch(candidate, { headers, signal: AbortSignal.timeout(10000) });
-        const body = (await res.text()).slice(0, 80);
-        results.push({ host: new URL(candidate).hostname, variant: name, status: res.status, ct: res.headers.get('content-type'), body });
-      } catch (e) {
-        results.push({ host: new URL(candidate).hostname, variant: name, error: String(e) });
+      const stream = await resolveStreamFromPage(html, id, lang, watchUrl, cookies, preferUhd);
+      run.quality = stream.streamQuality;
+      run.links = lastLinks
+        ? Object.fromEntries(Object.entries(lastLinks).map(([k, v]) => [k, String(v).slice(0, 160)]))
+        : null;
+      const targets = [stream.hlsUrl, stream.mp4Url].filter(Boolean);
+      const base = { 'User-Agent': USER_AGENT, Referer: `${BASE}/`, Origin: BASE };
+      const variants = {
+        full: base,
+        cookie: { ...base, Cookie: cookies },
+        range: { ...base, Range: 'bytes=0-1023' },
+      };
+      for (const target of targets) {
+        const cands = [target, target.replace(/^https:/, 'http:')];
+        for (const candidate of cands) {
+          for (const [name, headers] of Object.entries(variants)) {
+            try {
+              const res = await fetch(candidate, { headers, signal: AbortSignal.timeout(10000), redirect: 'manual' });
+              const text = await res.text();
+              run.results.push({
+                url: candidate.slice(0, 48),
+                variant: name,
+                status: res.status,
+                ct: res.headers.get('content-type'),
+                loc: res.headers.get('location'),
+                len: text.length,
+                body: text.slice(0, 60),
+              });
+            } catch (e) {
+              run.results.push({ url: candidate.slice(0, 48), variant: name, error: String(e) });
+            }
+          }
+        }
       }
+    } catch (e) {
+      run.error = String(e);
     }
+    out.runs.push(run);
   }
-  const ipAfterProbe = await egressIp();
-  return { hls, ipBefore, ipAfterMint, ipAfterProbe, results };
+  return out;
 }
 
 export default {
