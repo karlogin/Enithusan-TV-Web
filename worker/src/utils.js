@@ -47,22 +47,28 @@ export function sanitizeStreamUrl(url) {
 }
 
 /**
- * einthusan.io's CDN hosts are currently serving an expired TLS certificate
- * (all three present the same expired cert), so HTTPS fetches to them fail.
- * They still serve the same content over plain HTTP, so downgrade just the
- * outbound fetch to this proxy's CDN origin -- the client-facing connection
- * stays HTTPS throughout.
+ * Ordered URLs to try when fetching a CDN resource: the original URL first,
+ * then the same path on the other CDN hosts (cdn1 has been seen unreachable
+ * while cdn2/cdn3 stayed up). Always HTTPS; the CDN certs are valid again, so
+ * the old http downgrade was removed.
  * @param {string} url
+ * @returns {string[]}
  */
-export function toFetchUrl(url) {
+export function fetchCandidates(url) {
   try {
     const parsed = new URL(url);
-    if (parsed.protocol === 'https:' && CDN_HOSTS.includes(parsed.hostname)) {
-      parsed.protocol = 'http:';
+    if (!CDN_HOSTS.includes(parsed.hostname)) return [url];
+    const urls = [parsed.toString()];
+    for (const host of CDN_HOSTS) {
+      if (host === parsed.hostname) continue;
+      const alt = new URL(parsed.toString());
+      alt.protocol = 'https:';
+      alt.hostname = host;
+      urls.push(alt.toString());
     }
-    return parsed.toString();
+    return urls;
   } catch {
-    return url;
+    return [url];
   }
 }
 

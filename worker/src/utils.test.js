@@ -5,7 +5,7 @@ import {
   isPrivateIp,
   isAllowedStreamUrl,
   sanitizeStreamUrl,
-  toFetchUrl,
+  fetchCandidates,
   decryptEJLinks,
   parseBrowseMovies,
   parseCarouselMovies,
@@ -129,30 +129,22 @@ describe('sanitizeStreamUrl', () => {
   });
 });
 
-describe('toFetchUrl', () => {
-  it('downgrades CDN hosts from https to http', () => {
-    expect(toFetchUrl('https://cdn1.einthusan.io/etv/foo.jpg')).toBe(
-      'http://cdn1.einthusan.io/etv/foo.jpg',
-    );
-    expect(toFetchUrl('https://cdn2.einthusan.io/etv/content/a.mp4')).toBe(
-      'http://cdn2.einthusan.io/etv/content/a.mp4',
-    );
+describe('fetchCandidates', () => {
+  it('tries the original CDN host first, then the other CDN hosts over https', () => {
+    expect(fetchCandidates('https://cdn1.einthusan.io/h/t/1/n/etv/c/a.mp4/index.m3u8')).toEqual([
+      'https://cdn1.einthusan.io/h/t/1/n/etv/c/a.mp4/index.m3u8',
+      'https://cdn2.einthusan.io/h/t/1/n/etv/c/a.mp4/index.m3u8',
+      'https://cdn3.einthusan.io/h/t/1/n/etv/c/a.mp4/index.m3u8',
+    ]);
   });
 
-  it('leaves non-CDN hosts on https', () => {
-    expect(toFetchUrl('https://einthusan.tv/etv/foo.jpg')).toBe(
-      'https://einthusan.tv/etv/foo.jpg',
-    );
+  it('never downgrades to http', () => {
+    expect(fetchCandidates('https://cdn2.einthusan.io/etv/a.jpg?x=1').every((u) => u.startsWith('https://'))).toBe(true);
   });
 
-  it('leaves already-http URLs unchanged', () => {
-    expect(toFetchUrl('http://cdn1.einthusan.io/etv/foo.jpg')).toBe(
-      'http://cdn1.einthusan.io/etv/foo.jpg',
-    );
-  });
-
-  it('returns the original string for an unparsable URL', () => {
-    expect(toFetchUrl('not a url')).toBe('not a url');
+  it('returns only the original for non-CDN hosts and invalid input', () => {
+    expect(fetchCandidates('https://einthusan.tv/etv/foo.jpg')).toEqual(['https://einthusan.tv/etv/foo.jpg']);
+    expect(fetchCandidates('not a url')).toEqual(['not a url']);
   });
 });
 
