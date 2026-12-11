@@ -1,6 +1,11 @@
 import type { HomeData, Language, Movie, MovieDetails, User, UserLibrary } from './types';
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? '/api';
+// Einthusan's CDN refuses Cloudflare Worker IPs and binds stream tokens to the
+// IP that minted them, so streams go through a relay hosted outside Cloudflare
+// when one is configured. Both minting and proxying must use the same relay.
+const STREAM_API_BASE = import.meta.env.VITE_STREAM_API_BASE || '';
+export const HAS_STREAM_RELAY = Boolean(STREAM_API_BASE);
 const TOKEN_KEY = 'vadai-auth-token';
 
 function getToken(): string | null {
@@ -61,14 +66,20 @@ export function getMovie(id: string, lang: Language): Promise<MovieDetails> {
   return fetchJson<MovieDetails>(`/movie/${id}?lang=${lang}`);
 }
 
-export function refreshStream(id: string, lang: Language) {
-  return fetchJson<Pick<MovieDetails, 'mp4Url' | 'hlsUrl' | 'streamQuality' | 'hasUhd'>>(
-    `/movie/${id}/stream?lang=${lang}`,
-  );
+type StreamLinks = Pick<MovieDetails, 'mp4Url' | 'hlsUrl' | 'streamQuality' | 'hasUhd'>;
+
+export async function refreshStream(id: string, lang: Language): Promise<StreamLinks> {
+  if (!HAS_STREAM_RELAY) {
+    return fetchJson<StreamLinks>(`/movie/${id}/stream?lang=${lang}`);
+  }
+  const res = await fetch(`${STREAM_API_BASE}/movie/${id}/stream?lang=${lang}`);
+  const body = (await res.json().catch(() => ({}))) as StreamLinks & { error?: string };
+  if (!res.ok) throw new Error(body.error || `Stream relay error ${res.status}`);
+  return body;
 }
 
 export function proxyStreamUrl(hlsUrl: string): string {
-  return `${API_BASE}/stream?url=${encodeURIComponent(hlsUrl)}`;
+  return `${STREAM_API_BASE || API_BASE}/stream?url=${encodeURIComponent(hlsUrl)}`;
 }
 
 export function proxyImageUrl(url: string): string {

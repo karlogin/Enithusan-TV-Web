@@ -72,6 +72,28 @@ export function fetchCandidates(url) {
   }
 }
 
+/**
+ * Rewrite every URI line of an HLS playlist to go through a proxy endpoint.
+ * @param {string} text playlist body
+ * @param {string} manifestUrl absolute URL the playlist was fetched from
+ * @param {string} proxyEndpoint e.g. https://host/api/stream (gets ?url=...)
+ */
+export function rewriteManifest(text, manifestUrl, proxyEndpoint) {
+  const base = manifestUrl.substring(0, manifestUrl.lastIndexOf('/') + 1);
+  return text
+    .split('\n')
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) return line;
+      const absolute = sanitizeStreamUrl(
+        trimmed.startsWith('http') ? trimmed : new URL(trimmed, base).toString(),
+      );
+      if (!isAllowedStreamUrl(absolute)) return line;
+      return `${proxyEndpoint}?url=${encodeURIComponent(absolute)}`;
+    })
+    .join('\n');
+}
+
 /** @param {string} encrypted */
 export function decryptEJLinks(encrypted) {
   try {
