@@ -403,6 +403,46 @@ async function proxyStream(request, ctx) {
   return new Response(upstream.body, { status: upstream.status, headers });
 }
 
+/**
+ * Temporary diagnostic: mint a stream token and immediately try the manifest
+ * from this same invocation with several header/host variants, to find why the
+ * CDN answers 403. Remove once the cause is fixed.
+ * @param {string} id @param {string} lang
+ */
+async function probeStream(id, lang) {
+  const egressIp = async () => {
+    try {
+      return (await (await fetch('https://api.ipify.org')).text()).trim();
+    } catch (e) {
+      return `err:${String(e)}`;
+    }
+  };
+  const ipBefore = await egressIp();
+  const stream = await refreshMovieStream(id, lang);
+  const ipAfterMint = await egressIp();
+  const hls = stream.hlsUrl;
+  const results = [];
+  const variants = {
+    full: { 'User-Agent': USER_AGENT, Referer: `${BASE}/`, Origin: BASE },
+    noOrigin: { 'User-Agent': USER_AGENT, Referer: `${BASE}/` },
+    uaOnly: { 'User-Agent': USER_AGENT },
+    none: {},
+  };
+  for (const candidate of fetchCandidates(hls)) {
+    for (const [name, headers] of Object.entries(variants)) {
+      try {
+        const res = await fetch(candidate, { headers, signal: AbortSignal.timeout(10000) });
+        const body = (await res.text()).slice(0, 80);
+        results.push({ host: new URL(candidate).hostname, variant: name, status: res.status, ct: res.headers.get('content-type'), body });
+      } catch (e) {
+        results.push({ host: new URL(candidate).hostname, variant: name, error: String(e) });
+      }
+    }
+  }
+  const ipAfterProbe = await egressIp();
+  return { hls, ipBefore, ipAfterMint, ipAfterProbe, results };
+}
+
 export default {
   /** @param {Request} request @param {object} env @param {ExecutionContext} ctx */
   async fetch(request, env, ctx) {
@@ -461,6 +501,15 @@ export default {
         const html = await fetchHtml(searchUrl);
         const results = parseSearchResults(html, lang);
         return Response.json(results, { headers: { ...corsHeaders, 'Cache-Control': 'public, max-age=120' } });
+      }
+
+      if (path === '/api/debug/probe') {
+        const id = url.searchParams.get('id') ?? '';
+        const lang = url.searchParams.get('lang') ?? 'tamil';
+        if (!/^[A-Za-z0-9]{3,8}$/.test(id) || !VALID_LANGS.has(lang)) {
+          return Response.json({ error: 'Bad id or lang' }, { status: 400, headers: corsHeaders });
+        }
+        return Response.json(await probeStream(id, lang), { headers: { ...corsHeaders, 'Cache-Control': 'no-store' } });
       }
 
       const streamMatch = path.match(/^\/(?:api\/)?movie\/([^/]+)\/stream$/);
