@@ -42,6 +42,7 @@ jobs:
       - name: Build
         env:
           VITE_API_BASE: ${{ vars.VITE_API_BASE }}
+          VITE_STREAM_API_BASE: ${{ vars.VITE_STREAM_API_BASE }}
           VITE_BASE_PATH: /
           VITE_CF_BEACON_TOKEN: ${{ vars.VITE_CF_BEACON_TOKEN }}
         run: npm run build

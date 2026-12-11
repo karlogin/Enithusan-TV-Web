@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { getMovie, proxyImageUrl, refreshStream } from '../api';
+import { HAS_STREAM_RELAY, getMovie, proxyImageUrl, refreshStream } from '../api';
 import CastHint from '../components/CastHint';
 import MyListButton from '../components/MyListButton';
 import VideoPlayer from '../components/VideoPlayer';
@@ -40,6 +40,15 @@ export default function Watch() {
     setError(null);
 
     getMovie(id, lang)
+      .then(async (details) => {
+        // Links from the worker carry a token bound to the worker's IP, which the
+        // CDN refuses; mint fresh ones from the relay that will proxy them.
+        if (HAS_STREAM_RELAY) {
+          const stream = await refreshStream(id, lang);
+          return { ...details, ...stream };
+        }
+        return details;
+      })
       .then((details) => {
         if (!cancelled) setMovie(details);
       })
